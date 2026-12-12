@@ -3,7 +3,16 @@ from dataclasses import dataclass
 
 import pytest
 
-from cordify import Emit, MissingService, Plugin, PluginScope, PluginStatus, Scope, needs
+from cordify import (
+    Emit,
+    MissingService,
+    Plugin,
+    PluginScope,
+    PluginStatus,
+    Scope,
+    ScopeClosed,
+    needs,
+)
 from tests._kernel_recipe import kernel_recipe
 
 
@@ -71,7 +80,9 @@ async def test_explicit_needs_waits_and_rebuilds_with_fresh_scope_and_local_stat
         await scope.dispatch(Ping())
         await remove()
         await scope.settle()
-        assert handle.status == PluginStatus.WAITING and first_scope._closed
+        assert handle.status == PluginStatus.WAITING
+        with pytest.raises(ScopeClosed):
+            first_scope.effect(lambda: None)
         await scope.dispatch(Ping())
         scope.provide(Backend, Backend("two"))
         await scope.settle()

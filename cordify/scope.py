@@ -255,7 +255,13 @@ class Scope:
     async def enter[T](self, manager: AbstractAsyncContextManager[T]) -> T:
         """Enter an async context manager and exit it when this scope closes."""
         self._check_open()
-        return await self._stack.enter_async_context(manager)
+        value = await manager.__aenter__()
+        if self._closed:
+            # The owner may have drained its stack while acquisition was suspended.
+            await manager.__aexit__(None, None, None)
+            raise ScopeClosed("Scope closed during resource acquisition")
+        self._stack.push_async_exit(manager)
+        return value
 
     def register(self, install: Callable[[RegistrationState], Callable[[], Any]]) -> Disposer:
         """Install synchronously while open, then own cleanup and visibility together.
@@ -416,13 +422,13 @@ class Scope:
 
         Missing dependencies remain waiting unless ``strict`` is true.
         """
+        self._check_open()
         specs = tuple(as_plugin_spec(value) for value in plugins)
         if strict:
             _check_declared_dependencies(specs, self)
         mounted, pending = await self._install_ready(specs)
         if pending and strict:
-            for handle in reversed(mounted):
-                await handle.aclose()
+            await _rollback(mounted)
             missing = "; ".join(
                 f"{spec.name}: {', '.join(k.__name__ for k in spec.needs if k not in self)}"
                 for spec in pending
@@ -435,8 +441,7 @@ class Scope:
             if settle:
                 await self.settle()
         except BaseException:
-            for handle in reversed(mounted):
-                await handle.aclose()
+            await _rollback(mounted)
             raise
         return tuple(mounted)
 
@@ -463,6 +468,7 @@ class Scope:
         A declared provider in the batch takes precedence over its observer even
         when the provider needs a service that the next phase will supply.
         """
+        self._check_open()
         _, pending = await self._install_ready(plugins, partial=True)
         return tuple(pending)
 
@@ -521,10 +527,16 @@ class Scope:
             if partial:
                 await self.settle()
         except BaseException:
-            for handle in reversed(mounted):
-                await handle.aclose()
+            await _rollback(mounted)
             raise
         return mounted, pending
+
+
+async def _rollback(mounted: Iterable[PluginHandle]) -> None:
+    """A broken teardown must not leave the rest of the batch installed."""
+    async with AsyncExitStack() as cleanup:
+        for handle in mounted:
+            cleanup.push_async_callback(handle.aclose)
 
 
 def _check_declared_dependencies(specs: tuple[PluginSpec, ...], scope: Scope) -> None:
