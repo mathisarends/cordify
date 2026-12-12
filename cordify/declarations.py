@@ -95,7 +95,8 @@ class Bundle:
     def plugin_spec(self) -> PluginSpec:
         hooks, registrations = tuple(self._hooks), tuple(self._registrations)
         needs = list(self.needs)
-        needs.extend(key for registration, _ in registrations for key in registration.needs)
+        for registration, _ in registrations:
+            needs.extend(registration.needs)
 
         async def mount(scope):
             for event, callback, prepend, priority in hooks:
@@ -107,9 +108,7 @@ class Bundle:
         return PluginSpec(
             self.name,
             mount,
-            tuple(dict.fromkeys(needs)),
-            (),
-            {},
+            needs=tuple(needs),
             registrations=_registration_names(registrations),
         )
 
@@ -149,22 +148,11 @@ class Plugin:
         needs: Iterable[ServiceKey[Any]] | None = None,
         registrations: Iterable[tuple[Registration, Callable]] = (),
     ) -> None:
-        if needs is not None:
-            needs = tuple(needs)
-        if "_constructor_args" not in vars(self):
-            self._constructor_args = ()
-            self._constructor_kwargs = {
-                "name": name,
-                "hooks": tuple(hooks),
-                "needs": needs,
-                "registrations": tuple(registrations),
-            }
-            hooks = self._constructor_kwargs["hooks"]
-            registrations = self._constructor_kwargs["registrations"]
-        self.name = type(self).__name__ if name is None or name == "" else name
+        self.name = type(self).__name__ if name in (None, "") else name
         self.hooks = tuple(hooks)
         self.needs = tuple(self.needs if needs is None else needs)
         self.registrations = tuple(registrations)
+        self._remember_defaults()
 
     def __init_subclass__(
         cls,
@@ -242,7 +230,8 @@ class Plugin:
         registrations = self.registration_entries()
         needs: list[ServiceKey[Any]] = list(self.needs)
         needs.extend(binding.key for binding in dependencies.values() if not binding.optional)
-        needs.extend(key for registration, _ in registrations for key in registration.needs)
+        for registration, _ in registrations:
+            needs.extend(registration.needs)
 
         async def mount(scope):
             instance = self.create_instance()
@@ -270,14 +259,12 @@ class Plugin:
                 yield instance
 
         return PluginSpec(
-            getattr(self, "name", type(self).__name__),
+            self.name,
             mount,
-            tuple(dict.fromkeys(needs)),
-            (),
-            {},
-            self.slot,
-            () if self._provides is None else (self._provides,),
-            tuple(binding.key for binding in dependencies.values() if binding.optional),
+            needs=tuple(needs),
+            slot=self.slot,
+            provides=() if self._provides is None else (self._provides,),
+            observes=tuple(binding.key for binding in dependencies.values() if binding.optional),
             registrations=_registration_names(registrations),
         )
 
@@ -295,6 +282,17 @@ class Plugin:
         finally:
             bound = _lifecycle_arguments(self.teardown, self.scope)
             await resolve(self.teardown(*bound.args, **bound.kwargs))
+
+    def _remember_defaults(self) -> None:
+        # A custom constructor records its own arguments before it calls super().
+        if "_constructor_args" not in vars(self):
+            self._constructor_args = ()
+            self._constructor_kwargs = {
+                "name": self.name,
+                "hooks": self.hooks,
+                "needs": self.needs,
+                "registrations": self.registrations,
+            }
 
 
 @runtime_checkable
@@ -364,6 +362,7 @@ def _record_constructor_inputs(cls: type[Plugin]) -> None:
     @wraps(constructor)
     def initialize(self: Plugin, *args: Any, **kwargs: Any) -> None:
         if "_constructor_args" not in vars(self):
+            self.name = type(self).__name__
             self._constructor_args = args
             self._constructor_kwargs = dict(kwargs)
         constructor(self, *args, **kwargs)
@@ -372,7 +371,7 @@ def _record_constructor_inputs(cls: type[Plugin]) -> None:
 
 
 async def _connect(instance: Plugin, scope: Scope, members: dict[str, object]) -> None:
-    """Subscribe an activation's hooks and mount its registrations in declaration order."""
+    """Subscribe hooks before mounting registrations in declaration order."""
     for event, callback, priority in _hooks(instance.hooks):
         scope.on(event, callback, priority=priority)
     for name, member in members.items():

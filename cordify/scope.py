@@ -546,12 +546,17 @@ def _check_declared_dependencies(specs: tuple[PluginSpec, ...], scope: Scope) ->
     the normal runtime check. Do not infer their outputs from their class names.
     """
     pending = list(specs)
-    available = {key for spec in specs for key in spec.needs if key in scope}
+    required: set[ServiceKey[Any]] = set()
+    for spec in specs:
+        required.update(spec.needs)
+    available = {key for key in required if key in scope}
     while pending:
         ready = [spec for spec in pending if set(spec.needs) <= available]
         if not ready:
-            promised = {key for spec in pending for key in spec.provides}
-            if all(key in available or key in promised for spec in pending for key in spec.needs):
+            promised = available.copy()
+            for spec in pending:
+                promised.update(spec.provides)
+            if required <= promised:
                 names = ", ".join(spec.name for spec in pending)
                 raise RuntimeError(f"Unresolved plugin dependencies (cyclic): {names}")
             return
