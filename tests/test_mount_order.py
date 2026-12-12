@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from cordify import Key, Plugin, PluginStatus, Scope, needs, observes
+from cordify import Key, Plugin, PluginScope, PluginStatus, Scope, needs, observes
 
 _CYCLE_DEADLINE_SECONDS = 2.0
 _SESSION = Key[str]("session")
@@ -22,20 +22,20 @@ class Secrets:
 
 def _plugins(log: Recorder, *, late_session: bool = False):
     class Provider(Plugin, provides=Secrets, needs=(_SESSION,) if late_session else ()):
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             log.setups.append("provider")
             scope.provide(Secrets, Secrets())
 
     class Observer(Plugin, provides=True, needs=(_SESSION,) if late_session else ()):
         secrets = observes(Secrets)
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             log.setups.append("observer")
 
     class Dependent(Plugin):
         observer = needs(Observer)
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             log.setups.append("dependent")
 
     return Observer, Dependent, Provider
@@ -71,7 +71,7 @@ async def test_a_provider_that_cannot_start_does_not_hold_back_its_observer():
     class Observer(Plugin, provides=True):
         secrets = observes(Secrets)
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             log.setups.append("observer")
 
     async with Scope() as scope:
@@ -85,13 +85,13 @@ async def test_a_failed_provider_does_not_hold_back_its_observer():
     log = Recorder()
 
     class Failing(Plugin, provides=Secrets, needs=(_SESSION,)):
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             raise ValueError("provider failed")
 
     class Observer(Plugin, provides=True, needs=(_SESSION,)):
         secrets = observes(Secrets)
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             log.setups.append("observer")
 
     async with Scope() as scope:

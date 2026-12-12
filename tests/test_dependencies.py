@@ -8,6 +8,7 @@ from cordify import (
     Inject,
     Key,
     Plugin,
+    PluginScope,
     PluginState,
     PluginStatus,
     Scope,
@@ -37,7 +38,7 @@ async def test_fields_wait_without_needs_and_preserve_binding_during_every_clean
         backend = needs(Backend)
         state = PluginState(list[str])
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             instances.append(self)
             self.state.append(self.backend.read())
             scope.effect(lambda: cleaned.append((self.backend.read(), tuple(self.state))))
@@ -79,7 +80,7 @@ async def test_optional_field_restarts_on_appearance_replacement_and_disappearan
         backend = observes(str)
         values = PluginState(list[str])
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             starts.append(self)
             scope.effect(lambda: cleaned.append(self.backend))
 

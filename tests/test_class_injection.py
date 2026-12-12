@@ -1,13 +1,13 @@
 import pytest
 
-from cordify import Key, Plugin, PluginStatus, Scope, as_plugin_spec, needs, observes
+from cordify import Key, Plugin, PluginScope, PluginStatus, Scope, as_plugin_spec, needs, observes
 
 
 class Feature(Plugin, provides=True):
     backend = needs(str)
     optional = observes(int)
 
-    async def setup(self, scope: Scope) -> None:
+    async def setup(self, scope: PluginScope) -> None:
         assert scope[Feature] is self
         self.computed = self.backend.upper()
 

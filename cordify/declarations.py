@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable
+from contextlib import asynccontextmanager
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 
@@ -36,7 +37,7 @@ class Registration(Protocol):
         """Declare services that must be available before this registration is mounted."""
         ...
 
-    def mount(self, scope: Scope, callback: Callable) -> Any:
+    def mount(self, scope: PluginScope, callback: Callable) -> Any:
         """Register the bound callback, with cleanup owned by the supplied scope."""
         ...
 
@@ -91,7 +92,7 @@ class Bundle:
         self._registrations.append((registration, callback))
         return callback
 
-    def _as_plugin_spec(self) -> PluginSpec:
+    def plugin_spec(self) -> PluginSpec:
         hooks, registrations = tuple(self._hooks), tuple(self._registrations)
         needs = list(self.needs)
         needs.extend(key for registration, _ in registrations for key in registration.needs)
@@ -100,7 +101,7 @@ class Bundle:
             for event, callback, prepend, priority in hooks:
                 scope.on(event, callback, prepend=prepend, priority=priority)
             for registration, callback in registrations:
-                await resolve(registration.mount(scope, callback))
+                await resolve(registration.mount(scope.plugin_scope, callback))
             yield
 
         return PluginSpec(
@@ -148,6 +149,8 @@ class Plugin:
         needs: Iterable[ServiceKey[Any]] | None = None,
         registrations: Iterable[tuple[Registration, Callable]] = (),
     ) -> None:
+        if needs is not None:
+            needs = tuple(needs)
         if "_constructor_args" not in vars(self):
             self._constructor_args = ()
             self._constructor_kwargs = {
@@ -206,10 +209,10 @@ class Plugin:
         return self._mount_scope.plugin_scope
 
     async def setup(self, *args: Any, **kwargs: Any) -> None:
-        pass
+        """Acquire resources and register cleanup on the supplied PluginScope."""
 
     async def teardown(self, *args: Any, **kwargs: Any) -> None:
-        pass
+        """Finish a successful setup before owned effects are released."""
 
     def create_instance(self) -> Self:
         """Create an unmounted instance from this recipe.
@@ -220,10 +223,15 @@ class Plugin:
         """
         return type(self)(*self._constructor_args, **self._constructor_kwargs)
 
-    def _registration_entries(self) -> tuple[tuple[Registration, Callable], ...]:
-        return self.registrations
+    def registration_entries(self) -> tuple[tuple[Registration, Callable], ...]:
+        """Inspect bound declarations without opening a scope or running callbacks."""
+        entries = list(self.registrations)
+        for name, member in _class_members(type(self)).items():
+            for recipe in getattr(member, "_cordify_registrations", ()):
+                entries.append((recipe, getattr(self, name)))
+        return tuple(entries)
 
-    def _as_plugin_spec(self) -> PluginSpec:
+    def plugin_spec(self) -> PluginSpec:
         if self.is_active:
             raise TypeError("Cannot mount an already mounted instance; use its recipe")
         dependencies = _class_dependencies(type(self))
@@ -231,7 +239,7 @@ class Plugin:
         state_fields = tuple(
             dict.fromkeys(member for member in members.values() if isinstance(member, PluginState))
         )
-        registrations = _member_registrations(self, members)
+        registrations = self.registration_entries()
         needs: list[ServiceKey[Any]] = list(self.needs)
         needs.extend(binding.key for binding in dependencies.values() if not binding.optional)
         needs.extend(key for registration, _ in registrations for key in registration.needs)
@@ -257,12 +265,9 @@ class Plugin:
             instance._mount_scope = scope
             if self._provides is not None:
                 scope.provide(self._provides, instance)
-            await instance._setup(scope)
-            try:
+            async with instance.lifecycle():
                 await _connect(instance, scope, members)
                 yield instance
-            finally:
-                await instance._teardown(scope)
 
         return PluginSpec(
             getattr(self, "name", type(self).__name__),
@@ -276,13 +281,20 @@ class Plugin:
             registrations=_registration_names(registrations),
         )
 
-    async def _setup(self, scope: Scope) -> None:
-        bound = _lifecycle_arguments(self.setup, scope)
-        await resolve(self.setup(*bound.args, **bound.kwargs))
+    @asynccontextmanager
+    async def lifecycle(self) -> AsyncGenerator[None, None]:
+        """Frameworks can wrap this context to extend setup and teardown.
 
-    async def _teardown(self, scope: Scope) -> None:
-        bound = _lifecycle_arguments(self.teardown, scope)
-        await resolve(self.teardown(*bound.args, **bound.kwargs))
+        The activation has its own state and bound dependencies before entry.
+        Registrations are connected inside the context, after setup succeeds.
+        """
+        bound = _lifecycle_arguments(self.setup, self.scope)
+        await resolve(self.setup(*bound.args, **bound.kwargs))
+        try:
+            yield
+        finally:
+            bound = _lifecycle_arguments(self.teardown, self.scope)
+            await resolve(self.teardown(*bound.args, **bound.kwargs))
 
 
 @runtime_checkable
@@ -339,7 +351,7 @@ def _reject_class_injections(cls: type) -> None:
             not isinstance(annotation, str) and annotation_dependency(annotation) is not None
         ):
             raise TypeError(
-                "Class-level Inject fields were removed; use needs(key) or observes(key)"
+                "Class-level Inject fields are invalid; use needs(key) or observes(key)"
             )
 
 
@@ -359,36 +371,21 @@ def _record_constructor_inputs(cls: type[Plugin]) -> None:
     type.__setattr__(cls, "__init__", initialize)
 
 
-def _member_registrations(
-    plugin: Plugin, members: dict[str, object]
-) -> list[tuple[Registration, Callable]]:
-    registrations = list(plugin._registration_entries())
-    for name, member in members.items():
-        if callable(member):
-            callback = getattr(plugin, name)
-            registrations.extend(
-                (recipe, callback) for recipe in getattr(member, "_cordify_registrations", ())
-            )
-    return registrations
-
-
 async def _connect(instance: Plugin, scope: Scope, members: dict[str, object]) -> None:
     """Subscribe an activation's hooks and mount its registrations in declaration order."""
     for event, callback, priority in _hooks(instance.hooks):
         scope.on(event, callback, priority=priority)
-    for registration, callback in instance._registration_entries():
-        await resolve(registration.mount(scope, callback))
     for name, member in members.items():
         if not callable(member):
             continue
         callback = getattr(instance, name)
         for event, prepend, priority in getattr(member, "_cordify_hooks", ()):
             scope.on(event, callback, prepend=prepend, priority=priority)
-        for registration in getattr(member, "_cordify_registrations", ()):
-            await resolve(registration.mount(scope, callback))
+    for registration, callback in instance.registration_entries():
+        await resolve(registration.mount(scope.plugin_scope, callback))
 
 
-def _lifecycle_arguments(callback, scope):
+def _lifecycle_arguments(callback: Callable, scope: PluginScope) -> inspect.BoundArguments:
     parameters = tuple(inspect.signature(callback).parameters)
     args = (scope,) if parameters and parameters[0] not in injections(callback) else ()
     return bind_injected(callback, scope, args)

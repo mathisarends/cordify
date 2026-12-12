@@ -4,7 +4,7 @@ from typing import Self
 
 import pytest
 
-from cordify import Emit, Inject, Plugin, PluginState, PluginStatus, Scope, hook
+from cordify import Emit, Inject, Plugin, PluginScope, PluginState, PluginStatus, Scope, hook
 
 
 class Ping(Emit):
@@ -22,7 +22,7 @@ async def test_state_isolated_between_mounts_and_released_after_all_cleanup():
             super().__init__()
             self.client = client
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             instances.append(self)
             scope.effect(lambda: cleanup.append(tuple(self.values)))
 
@@ -90,7 +90,7 @@ async def test_failed_or_cancelled_lifecycle_keeps_state_for_cleanup_then_releas
     class Feature(Plugin):
         values = PluginState[list[str]](list)
 
-        async def setup(self, scope: Scope) -> None:
+        async def setup(self, scope: PluginScope) -> None:
             instances.append(self)
             self.values.append("ready")
             scope.effect(lambda: cleaned.append(tuple(self.values)))

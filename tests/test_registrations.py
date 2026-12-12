@@ -7,6 +7,7 @@ import pytest
 from cordify import (
     Emit,
     Plugin,
+    PluginScope,
     PluginStatus,
     Scope,
     as_plugin_spec,
@@ -26,7 +27,7 @@ class Listener:
         self.callbacks: list[Callable[..., object]] = []
         self.cleaned: list[Callable[..., object]] = []
 
-    def mount(self, scope: Scope, callback: Callable[..., object]) -> None:
+    def mount(self, scope: PluginScope, callback: Callable[..., object]) -> None:
         self.callbacks.append(callback)
         scope.on(Ping, callback)
         scope.effect(lambda: self.cleaned.append(callback))
@@ -106,7 +107,7 @@ async def test_hook_composition_and_failed_activation_cleanup(fail: bool) -> Non
     class Broken:
         needs = ()
 
-        def mount(self, scope: Scope, callback: Callable[..., object]) -> None:
+        def mount(self, scope: PluginScope, callback: Callable[..., object]) -> None:
             if fail:
                 raise ValueError("registration failed")
 

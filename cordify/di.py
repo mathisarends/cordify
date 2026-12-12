@@ -21,7 +21,7 @@ from weakref import WeakKeyDictionary
 from .keys import Key, ServiceKey
 
 if TYPE_CHECKING:
-    from .scope import Scope
+    from .scope import PluginScope, Scope
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ class Dependency:
     key: ServiceKey[Any]
     optional: bool = False
 
-    def resolve(self, scope: Scope) -> Any:
+    def resolve(self, scope: Scope | PluginScope) -> Any:
         if self.optional and self.key not in scope:
             return None
         return scope[self.key]
@@ -79,9 +79,22 @@ class BindingPlan:
     hints: Mapping[str, Any]
     dependencies: Mapping[str, Dependency]
 
+    @property
+    def public_signature(self) -> inspect.Signature:
+        """Return the resolved caller-facing signature, omitting all injections."""
+        public = [
+            param.replace(annotation=self.hints.get(name, param.annotation))
+            for name, param in self.signature.parameters.items()
+            if name not in self.dependencies
+        ]
+        return self.signature.replace(
+            parameters=public,
+            return_annotation=self.hints.get("return", self.signature.return_annotation),
+        )
+
     def bind(
         self,
-        scope: Scope,
+        scope: Scope | PluginScope,
         args: tuple[object, ...] = (),
         kwargs: Mapping[str, Any] | None = None,
         *,
@@ -135,7 +148,7 @@ def injections(callback: Callable) -> dict[str, ServiceKey[Any]]:
 
 def bind_injected(
     callback: Callable,
-    scope: Scope,
+    scope: Scope | PluginScope,
     args: tuple[object, ...] = (),
     *,
     kwargs: Mapping[str, Any] | None = None,

@@ -6,10 +6,10 @@ import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, suppress
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 from uuid import uuid4
 
-from .declarations import Bundle, Plugin
+from .declarations import Plugin
 from .di import bind_injected
 from .events import PluginActivated, PluginFailed
 from .keys import MissingService, ServiceKey
@@ -383,12 +383,22 @@ class PluginRuntime:
         return awaits_provider(handle.spec, waiting, mount.__contains__)
 
 
-type PluginLike = PluginSpec | Bundle | Plugin
+@runtime_checkable
+class PluginRecipe(Protocol):
+    def plugin_spec(self) -> PluginSpec:
+        """Describe dependencies and activation without acquiring resources."""
+        ...
+
+
+type PluginLike = PluginSpec | PluginRecipe
 
 
 def as_plugin_spec(value: PluginLike) -> PluginSpec:
     if isinstance(value, PluginSpec):
         return value
-    if isinstance(value, Bundle | Plugin):
-        return value._as_plugin_spec()
-    raise TypeError(f"Expected a configured plugin, Bundle or Plugin, got {type(value).__name__}")
+    if isinstance(value, PluginRecipe) and not isinstance(value, type):
+        spec = value.plugin_spec()
+        if not isinstance(spec, PluginSpec):
+            raise TypeError("plugin_spec() must return a PluginSpec")
+        return spec
+    raise TypeError(f"Expected a plugin recipe or PluginSpec, got {type(value).__name__}")
