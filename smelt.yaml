@@ -1,0 +1,133 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathisarends/smelt/v0.23.0/smelt.schema.json
+version: 2
+
+project:
+  root_packages: [cordify]
+  source_roots: ['.']
+  test_roots: [tests]
+  exclude:
+    - path: build/**
+      reason: Wheel build products are generated.
+    - path: examples/**
+      reason: Examples are consumers of the public interface and run in the test suite.
+
+architecture:
+  layers:
+    kernel:
+      modules: [cordify]
+      may_depend_on: []
+      third_party: {default: deny}
+  import_graph:
+    type_checking: include
+    transitive: true
+    cycles: [layers, modules]
+    type_checking_cycles: ignore
+  packages:
+    kernel-api:
+      match: cordify
+      public: ['.']
+
+style:
+  forbidden_names: [utils, helpers]
+  future_annotations: when-needed
+  ordering:
+    module: [docstring, future-imports, imports, type-vars, public, private, dunder-assignments, main-guard]
+    fix: safe-only
+  str_enum_values: explicit
+  type_dispatch: {style: match}
+  reexports: all
+  call_argument_kinds: [await, comprehension, aggregate]
+  file_naming:
+    yaml_extension: yaml
+  overrides:
+    kernel-cooperation:
+      match: cordify
+      private_attribute_boundary:
+        value: package
+        reason: Scope, plugin activations and descriptors share lifecycle state internally.
+
+tests:
+  layout: none
+
+rules:
+  # Architecture and imports
+  architecture/uncovered-source: error
+  architecture/import-cycle: error
+  imports/prefer-package-import: error
+  meta/uncovered-package-facade: hint
+  # Source structure
+  layout/definition-order: error
+  layout/misplaced-static-helper: error
+  layout/misplaced-module-logger: warning
+  typing/redundant-future-annotations: error
+  idioms/bundled-instance-assignment: error
+  idioms/prefer-match-type-dispatch: error
+  typing/implicit-optional-default: error
+  visibility/misplaced-dunder-all: error
+  visibility/foreign-private-access: error
+  layout/misplaced-private-constant: error
+  complexity/inline-call-argument: error
+  complexity/excess-positional-parameters: {severity: warning, max: 3}
+  typing/deprecated-async-contextmanager-return: error
+  layout/redundant-module-name: error
+  visibility/redundant-private-delegate: error
+  idioms/redundant-name-alias: error
+  typing/prefer-deferred-annotations: error
+  complexity/forbidden-nested-conditional: error
+  idioms/missing-interface-docstring: error
+  idioms/missing-broad-except-reason: error
+  meta/missing-tool-suppression-reason: error
+  layout/redundant-comment: error
+  complexity/duplicate-function: error
+  modeling/duplicate-class-name: error
+  idioms/duplicate-narrowing-assert: error
+  modeling/parallel-record-fields: error
+  modeling/mutable-field-in-frozen-dataclass: error
+  visibility/excess-private-definitions: {severity: error, max: 12}
+  # Naming and types
+  modeling/forbidden-class-affix: error
+  modeling/prefer-error-name: error
+  modeling/redundant-str-enum-value: error
+  modeling/str-enum-value-convention: error
+  modeling/prefer-str-enum-discriminator: error
+  modeling/implicit-duration-unit: error
+  typing/duplicate-literal-type: error
+  typing/anonymous-tuple-type: error
+  # Public API surface, including APIs exposed only for tests
+  visibility/internal-public-member: error
+  visibility/internal-public-module-symbol: error
+  visibility/internal-public-attribute: error
+  visibility/test-only-public-function: error
+  visibility/test-only-public-attribute: error
+  visibility/deep-package-reexport: warning
+  # Tests
+  tests/private-access: error
+  tests/string-patch-target: error
+  tests/excess-patches: {severity: error, max: 3}
+  tests/missing-outcome-check: error
+  tests/vacuous-assertion: error
+  tests/unbounded-wait: error
+  tests/missing-await-assertion: error
+  tests/nondeterministic-data: error
+  tests/missing-skip-reason: error
+  # Design reviews
+  complexity/excess-constructor-parameters: hint
+  complexity/duplicate-parameter-group: hint
+  complexity/inline-constructor-receiver: hint
+  tests/independent-case-loop: hint
+  tests/duplicate-test-double: hint
+  tests/missing-mock-spec: hint
+  tests/duplicate-fixture-name: hint
+  tests/parameter-dependent-branch: hint
+  tests/inline-cleanup: hint
+  modeling/dataclass-field-mutation: hint
+  idioms/loop-invariant-collection: hint
+  idioms/redundant-getattr: hint
+  complexity/excess-comprehension-loops: {severity: hint, max: 1}
+  complexity/excess-constructor-decisions: {severity: hint, max: 2}
+  layout/reexport-only-module: hint
+  typing/prefer-inline-type-parameters: hint
+  typing/anonymous-dict-type: hint
+  typing/duplicate-enum-literal: hint
+  # Review ownership before changing a public import path.
+  visibility/foreign-package-reexport: hint

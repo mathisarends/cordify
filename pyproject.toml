@@ -1,0 +1,109 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cordify"
+version = "0.1.0.dev0"
+description = "Typed, reversible plugins and scoped dependency injection for asyncio."
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/mathisarends/cordify"
+
+[tool.hatch.build.targets.wheel]
+packages = ["cordify"]
+
+[tool.hatch.build.targets.sdist]
+include = ["cordify", "tests", "examples", "docs", "smelt.yaml", "LICENSE"]
+
+[dependency-groups]
+dev = [
+    "prek>=0.5.9,<0.7",
+    "pylint>=4.1.3,<5",
+    "pyright>=1.1.400,<2",
+    "pytest>=8,<10",
+    "pytest-asyncio>=1,<2",
+    "ruff>=0.17.3,<1",
+    "smelt-cli==0.23.0",
+    "ty>=0.0.93,<1.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "UP", "B", "ASYNC", "TID252", "PLC0415",
+    "C90", "PLR0911", "PLR0912", "PLR0915", "SIM", "C4", "RUF", "PTH",
+    "ARG", "FBT", "SLF001",
+]
+# Smelt checks duration units. __all__ follows lexical order.
+ignore = ["ASYNC109", "RUF022", "FBT003"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+# Smelt checks the package boundary for cooperating scope and activation objects.
+"cordify/*.py" = ["SLF001"]
+# Callbacks in tests implement external contracts and exercise runtime validation.
+"tests/**/*.py" = ["PLC0415", "ARG", "FBT", "SLF001", "C90", "PLR09"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
+[tool.pyright]
+include = ["cordify", "examples", "tests/typing"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+
+[tool.ty.environment]
+python-version = "3.12"
+python-platform = "all"
+
+[tool.ty.src]
+include = ["cordify", "examples", "tests/typing"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+
+[tool.pylint.main]
+py-version = "3.12"
+recursive = true
+prefer-stubs = true
+persistent = false
+
+[tool.pylint.messages_control]
+# Ruff owns syntax/style, ty owns types, and Smelt owns architecture.
+# Pylint adds control-flow, iteration-mutation and override checks. Generic
+# call/type inference cannot model the dependency-injected lifecycle.
+disable = ["all"]
+enable = [
+    "F",
+    "possibly-used-before-assignment",
+    "used-before-assignment",
+    "modified-iterating-list",
+    "modified-iterating-dict",
+    "modified-iterating-set",
+    "arguments-renamed",
+    "invalid-overridden-method",
+    "overridden-final-method",
+    "subclassed-final-class",
+]
+
+[tool.pylint.reports]
+reports = false
+score = false
