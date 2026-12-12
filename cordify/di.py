@@ -125,15 +125,23 @@ def binding_plan(callback: Callable) -> BindingPlan:
         cached = None
     if cached is not None:
         return cached
-    hints = get_type_hints(callback, include_extras=True)
+    signature = inspect.signature(callback)
+    if isinstance(callback, type):
+        hints = get_type_hints(callback.__init__, include_extras=True)
+        hints["return"] = callback
+    else:
+        hints = get_type_hints(callback, include_extras=True)
     dependencies = {
         name: dependency
         for name, annotation in hints.items()
-        if name != "return" and (dependency := annotation_dependency(annotation)) is not None
+        if name in signature.parameters
+        and (dependency := annotation_dependency(annotation)) is not None
     }
-    plan = BindingPlan(
-        inspect.signature(callback), MappingProxyType(hints), MappingProxyType(dependencies)
-    )
+    for name in dependencies:
+        param = signature.parameters[name]
+        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
+            raise TypeError(f"Cannot inject variadic parameter {name!r}")
+    plan = BindingPlan(signature, MappingProxyType(hints), MappingProxyType(dependencies))
     # Unhashable or non-weakref callables can retain the returned plan themselves.
     with suppress(TypeError):
         _plans[callback] = plan
